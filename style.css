@@ -1,0 +1,48 @@
+ :root{
+            --color-blue: #3498db;
+        }
+        *{
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        h2 {
+            font-family: fantasy;   
+        }
+        h1 
+        {
+            font-family: 'Courier New', Courier;
+        }
+        body
+        {
+            background-color: var(--color-blue);
+            font-family: Georgia, 'Times New Roman', Times, serif;
+        }
+
+        #para1, #para3, #para5{
+            color: blueviolet;
+        }                               
+        #para2, #para4{
+            color: brown;
+        }
+        .text-bold
+        {
+            font-weight: bold;
+        }
+        .text-bolder
+        {
+            font-weight: bolder;
+        }
+        .italic{
+            font-style: italic;
+        }
+        ol{
+            list-style-type: lower-alpha;
+        }
+        ol li::first-letter
+        {
+            text-transform: capitalize;
+            font-size: 32px;
+            font-weight: bold;
+            color:var(--color-blue)
+        }
