@@ -46,3 +46,6 @@
             font-weight: bold;
             color:var(--color-blue)
         }
+        svg{
+            fill: rgb(162, 44, 84);
+        }
