@@ -49,3 +49,35 @@
         svg{
             fill: rgb(162, 44, 84);
         }
+        p span{
+            color: rgb(162, 44, 84);
+            font-weight: bold;
+        }
+        .Second {
+            color: rgb(52, 44, 162);
+            font-family: 'Courier New', Courier;
+            font-weight: bold;
+        }
+        .wrapper{
+            display: flex;
+            justify-content: center;
+            gap: 20px;
+        }
+        .container{
+            display: flex;
+            background-color: rgb(150, 162, 44);
+            justify-content: space-between;
+            gap: 20px;
+            align-items: center;
+            height: 300px;
+        }
+        .social-media{
+            display: flex;
+            justify-content: center;
+            gap: 20px;
+            list-style-type: none;
+        }
+        .social-media li:hover{
+            transform: scale(2);
+            transition: 0.5s;
+        }
