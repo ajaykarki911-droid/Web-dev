@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>3D Cinema Seat Picker</title>
+<meta name="claude:search" content="A 3D cinema seat booking demo with a tiered hall in three seating sections. Fly from a hall overview to a section, pick seats, and look at the screen from your chosen seat. Prices are in NPR.">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0);color-scheme:dark}
+html,body{margin:0;height:100%;overflow:hidden}
+body{background:#0b080c;color:#f3efff;font:14px Outfit,system-ui,sans-serif}
+canvas{position:fixed;inset:0;touch-action:none}
+.ui{position:fixed;left:12px;right:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+#top{top:calc(10px + env(safe-area-inset-top,0px))}
+#bot{bottom:calc(12px + env(safe-area-inset-bottom,0px));justify-content:space-between}
+button{font:inherit;color:inherit;background:#221c3acc;border:1px solid #574b82;border-radius:20px;padding:8px 14px;cursor:pointer}
+button.on{background:#f3efff;color:#171029}
+button:focus-visible{outline:2px solid #ffc247}
+#info{background:#171229dd;border-radius:14px;padding:10px 14px;max-width:100%}
+#pay{background:#ffc247;color:#211600;border:0;font-weight:600}
+#pay:disabled{opacity:.45}
+.ui{z-index:2}
+#map{position:fixed;inset:0;z-index:1;background:#0b080c;overflow:auto;padding:0 10px}
+#map[hidden]{display:none}
+#grid{display:grid;grid-template-columns:repeat(25,24px);gap:7px 3px;width:max-content;margin:0 auto;text-align:center;align-items:center}
+#grid h2{grid-column:1/-1;font-size:13px;font-weight:600;margin:10px 0 2px;border-bottom:1px solid #4a3a44;padding-bottom:5px}
+#grid button{width:24px;height:24px;padding:0;font-size:11px;border-radius:7px 7px 3px 3px;border:0;background:#138f80}
+#grid button.taken{background:#a3202f}
+#grid button.mine{background:#eaa62a;color:#211600}
+i{display:inline-block;width:10px;height:10px;border-radius:3px;margin:0 4px 0 10px}
+</style></head><body>
+<div class="ui" id="top">
+<button data-v="map">2D view</button><button data-v="hall" class="on">Whole hall</button><button data-v="front">Front, A–F</button><button data-v="mid">Premium, G</button><button data-v="back">Back, H–M</button>
+<span><i style="background:#18c9b0"></i>Free<i style="background:#e0414f"></i>Booked<i style="background:#ffc247"></i>Yours</span>
+</div>
+<div id="map" hidden><div id="grid"></div></div>
+<div class="ui" id="bot"><div id="info" aria-live="polite">Drag to turn the hall. Tap a free seat to sit in it.</div><button id="pay" disabled>Book seats</button></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const T=THREE,R=new T.WebGLRenderer({antialias:true});
+R.setPixelRatio(Math.min(devicePixelRatio,2));document.body.prepend(R.domElement);
+const S=new T.Scene();S.background=new T.Color('#0b080c');S.fog=new T.Fog('#0b080c',24,60);
+const C=new T.PerspectiveCamera(50,1,.1,200);
+R.toneMapping=T.ACESFilmicToneMapping;R.toneMappingExposure=1.15;
+S.add(new T.HemisphereLight('#aeb4e0','#2a1410',.65));
+const glow=new T.PointLight('#ffb08a',1.1,32,1.5);glow.position.set(0,4,-3.5);S.add(glow);
+const sun=new T.DirectionalLight('#ffe2c4',.45);sun.position.set(4,10,5);S.add(sun);
+// Woven grain for fabric and carpet
+const nc=document.createElement('canvas');nc.width=nc.height=128;const nx=nc.getContext('2d');
+for(let a=0;a<128;a+=2)for(let b=0;b<128;b+=2){const v=90+Math.random()*165|0;nx.fillStyle=`rgb(${v},${v},${v})`;nx.fillRect(a,b,2,2)}
+const grain=new T.CanvasTexture(nc);grain.wrapS=grain.wrapT=T.RepeatWrapping;
+const mat=(c,rough=.92)=>new T.MeshStandardMaterial({color:c,roughness:rough,bumpMap:grain,bumpScale:.012});
+// Rounded, padded shape used by every seat part
+const cache={};
+function soft(w,h,d,m,x,y,z,p){const key=[w,h,d].join();let geo=cache[key];
+ if(!geo){const b=Math.min(.05,d/3,h/3),a=w/2-b,c=h/2-b,r=Math.min(a,c,.1),q=new T.Shape();
+  q.moveTo(-a+r,-c);q.lineTo(a-r,-c);q.quadraticCurveTo(a,-c,a,-c+r);q.lineTo(a,c-r);q.quadraticCurveTo(a,c,a-r,c);q.lineTo(-a+r,c);q.quadraticCurveTo(-a,c,-a,c-r);q.lineTo(-a,-c+r);q.quadraticCurveTo(-a,-c,-a+r,-c);
+  geo=cache[key]=new T.ExtrudeGeometry(q,{depth:d-2*b,bevelThickness:b,bevelSize:b,bevelSegments:2,curveSegments:4});geo.translate(0,0,-(d-2*b)/2)}
+ const o=new T.Mesh(geo,m);o.position.set(x,y,z);p.add(o);return o}
+const shell=mat('#17131a',.45),chrome=new T.MeshStandardMaterial({color:'#8a8590',metalness:.8,roughness:.3});
+function box(w,h,d,m,x,y,z,p=S){const o=new T.Mesh(new T.BoxGeometry(w,h,d),m);o.position.set(x,y,z);p.add(o);return o}
+
+// Booked seats, copied from your seat map: row -> [from, to] column
+const booked={D:[[8,9]],E:[[5,10]],F:[[3,12]],G:[[6,12]],H:[[3,14]],I:[[2,15]],J:[[3,13]],K:[[0,0],[2,13]],L:[[3,12]],M:[[2,11]]};
+// Text labels, drawn once and reused
+const labels={};
+function label(text,bg){const k=text+bg;if(!labels[k]){const c=document.createElement('canvas');c.width=c.height=128;const q=c.getContext('2d');
+  if(bg){q.fillStyle=bg;q.beginPath();q.arc(64,64,60,0,7);q.fill()}
+  q.fillStyle='#fff4df';q.font='600 76px Outfit,sans-serif';q.textAlign='center';q.textBaseline='middle';q.fillText(text,64,68);
+  labels[k]=new T.CanvasTexture(c)}return labels[k]}
+const seats=[],rows={},floor=mat('#2b1a20'),edge=new T.MeshBasicMaterial({color:'#c98a3c'});
+let z=0,y=0;
+[...'ABCDEFGHIJKLM'].forEach(r=>{
+ if(r==='G'||r==='H'){z+=1.4;y+=.3} // walkway around premium
+ const mid=r==='G',from=mid?3:r==='M'?-2:0,to=mid?16:r==='M'?20:17;
+ rows[r]={y,z};
+ box(17.4,y+.3,1.1,floor,0,(y+.3)/2-.3,z);
+ box(17.4,.03,.04,edge,0,y+.01,z-.53);
+ for(let i=from;i<=to;i++){
+  const g=new T.Group(),m=mat('#18c9b0'),x=(i-8.5)*.7;
+  const h=mid?.74:.62;
+  soft(.5,.16,.46,m,0,.35,-.02,g);
+  soft(.5,h,.14,m,0,.42+h/2,.25,g).rotation.x=.1;
+  soft(.36,.17,.09,m,0,.34+h,.19+h*.07,g);
+  const bk=soft(.54,h+.05,.06,shell,0,.4+h/2,.36,g);bk.rotation.x=.1;
+  const num=new T.Mesh(new T.PlaneGeometry(.36,.36),new T.MeshBasicMaterial({map:label(i-from+1,'#3a2c38'),transparent:true,toneMapped:false}));num.position.set(0,.06,.036);bk.add(num);
+  [-.31,.31].forEach(a=>{soft(.09,.08,.5,shell,a,.53,.02,g);box(.05,.3,.08,shell,a,.34,.1,g);box(.075,.012,.09,chrome,a,.575,-.16,g)});
+  box(.12,.28,.16,chrome,0,.14,.04,g);
+  g.position.set(x,y,z);S.add(g);
+  const s={g,m,x,y,z,row:r,n:i-from+1,price:mid?465:230,sec:mid?'Premium':'Platinum',taken:(booked[r]||[]).some(([a,b])=>i>=a&&i<=b),mine:false};
+  g.traverse(c=>c.userData.s=s);seats.push(s);paint(s);
+ }
+ [-8.5,8.5].forEach(x=>{const tag=new T.Sprite(new T.SpriteMaterial({map:label(r,'#8a5a1e'),toneMapped:false}));tag.scale.set(.5,.5,1);tag.position.set(x,y+.75,z);S.add(tag)});
+ z+=1.1;y+=.36; // every row sits higher than the one in front
+});
+function paint(s){s.m.color.set(s.taken?'#a3202f':s.mine?'#eaa62a':'#138f80');s.m.emissive.set(s.mine?'#4a2e00':'#000000')}
+
+// Screen with a moving picture, walls and floor
+const cv=document.createElement('canvas');cv.width=512;cv.height=220;
+const cx=cv.getContext('2d'),tex=new T.CanvasTexture(cv);
+function film(t){
+ const g=cx.createLinearGradient(0,0,0,220);g.addColorStop(0,'#1b2a6b');g.addColorStop(1,'#ff8a5c');
+ cx.fillStyle=g;cx.fillRect(0,0,512,220);
+ cx.fillStyle='#ffe7b0';cx.beginPath();cx.arc(256+Math.sin(t/4000)*150,130,34,0,7);cx.fill();
+ [['#4a2a68',150,40],['#1c1234',185,25]].forEach(([c,h,a],k)=>{cx.fillStyle=c;cx.beginPath();cx.moveTo(0,220);for(let x=0;x<=512;x+=16)cx.lineTo(x,h+Math.sin(x/70+t/(2500-k*900))*a*.6);cx.lineTo(512,220);cx.fill()});
+ tex.needsUpdate=true;glow.color.setHSL(.04+.05*Math.sin(t/4000),.7,.68);glow.intensity=1.05+.1*Math.sin(t/700);
+}
+const scr=new T.Mesh(new T.PlaneGeometry(14,6),new T.MeshBasicMaterial({map:tex,toneMapped:false}));scr.position.set(0,4.2,-6);S.add(scr);
+const velvet=mat('#5c0f1c');
+for(let k=0;k<6;k++)[-1,1].forEach(a=>{const c=new T.Mesh(new T.CylinderGeometry(.18,.22,8,10),velvet);c.position.set(a*(7.15+k*.3),3.7,-5.9+(k%2)*.12);S.add(c)});
+box(17.4,.8,.5,velvet,0,7.9,-5.8);
+box(14.3,.12,.1,shell,0,7.26,-5.95);box(14.3,.12,.1,shell,0,1.14,-5.95);
+box(17.4,.2,7,mat('#1c1216'),0,-.4,-3);
+box(17.4,11,.2,mat('#0f0b10'),0,5,-6.2);
+const walls=[-8.8,8.8].map(x=>{const w=box(.2,9,z+7,mat('#241318'),x,4.2,z/2-3.5);for(let k=-6;k<=6;k+=3){box(.3,6,.9,shell,0,0,k,w);box(.34,.5,.18,edge,0,.6,k,w)}return w});
+// Aisle step lights
+Object.values(rows).forEach(r=>[-8.3,8.3].forEach(x=>box(.3,.03,.08,edge,x,r.y+.02,r.z-.4)));
+
+// Camera: fly between hall, section and seat views
+const V=(a,b,c)=>new T.Vector3(a,b,c);
+const views={hall:[V(0,15,z+9),V(0,1,4)],
+ front:[V(0,rows.F.y+6,rows.F.z+4),V(0,rows.C.y,rows.C.z)],
+ mid:[V(0,rows.G.y+3.5,rows.G.z+4),V(0,rows.G.y,rows.G.z)],
+ back:[V(0,rows.M.y+6,rows.M.z+5),V(0,rows.J.y,rows.J.z)]};
+let pos=views.hall[0].clone(),look=views.hall[1].clone(),fly=null,mode='hall',seat=null,yaw=0,pitch=0;
+const calm=matchMedia('(prefers-reduced-motion: reduce)').matches;
+function go(p,l,done){yaw=pitch=0;fly={p0:C.position.clone(),l0:C.userData.look.clone(),p,l,t:performance.now(),d:calm?1:1600,done}}
+C.position.copy(pos);C.userData.look=look.clone();
+// Flat top-down seat map; picking a seat takes you to its 3D view
+const map=document.getElementById('map'),grid=document.getElementById('grid');
+function pick(s){if(s.taken){document.getElementById('info').textContent=`${s.row}${s.n} is already booked. Pick a teal seat.`;return}
+ s.mine=true;paint(s);sit(s)}
+function cell(tag,text,col,row){const e=document.createElement(tag);e.textContent=text;e.style.gridColumn=col;e.style.gridRow=row;grid.append(e);return e}
+function drawMap(){grid.textContent='';let line=1;
+ cell('h2','Screen this way','1/-1',line++);
+ Object.keys(rows).forEach(r=>{
+  const head={A:'Front, Platinum NPR 230',G:'Premium NPR 465',H:'Back, Platinum NPR 230'}[r];if(head)cell('h2',head,'1/-1',line++);
+  cell('span',r,1,line);cell('span',r,25,line);
+  seats.filter(s=>s.row===r).forEach(s=>{const b=cell('button',s.n,Math.round(s.x/.7+8.5)+4,line);b.className=s.taken?'taken':s.mine?'mine':'';
+   b.setAttribute('aria-label',`${r}${s.n}${s.taken?', booked':s.mine?', yours':''}`);b.onclick=()=>pick(s)});
+  line++})}
+function openMap(on){map.hidden=!on;if(!on)return;drawMap();
+ map.style.paddingTop=document.getElementById('top').offsetHeight+20+'px';map.style.paddingBottom='110px';map.style.boxSizing='border-box'}
+views.map=views.hall;
+function show(v){openMap(v==='map');mode=v;seat=null;go(...views[v]);document.querySelectorAll('[data-v]').forEach(b=>b.classList.toggle('on',b.dataset.v===v));summary()}
+function sit(s){openMap(false);mode='seat';seat=s;document.querySelectorAll('[data-v]').forEach(b=>b.classList.remove('on'));
+ go(V(s.x,s.y+1.25,s.z+.05),V(0,4,-6));summary()}
+function summary(){
+ const mine=seats.filter(s=>s.mine),sum=mine.reduce((a,s)=>a+s.price,0),info=document.getElementById('info');
+ info.textContent=seat?`View from ${seat.row}${seat.n}, ${seat.sec}, NPR ${seat.price}. Drag to look around. `:mine.length?'':'Drag to turn the hall. Tap a free seat to sit in it.';
+ if(mine.length)info.append(`Your seats: ${mine.map(s=>s.row+s.n).join(', ')}. Total NPR ${sum}.`);
+ if(seat){const b=document.createElement('button');b.textContent='Remove '+seat.row+seat.n;b.style.marginLeft='8px';
+  b.onclick=()=>{seat.mine=false;paint(seat);show(seat.row==='G'?'mid':seat.row<'G'?'front':'back')};info.append(b)}
+ document.getElementById('pay').disabled=!mine.length;
+}
+document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>show(b.dataset.v));
+document.getElementById('pay').onclick=()=>{document.getElementById('info').textContent='This is a demo, so no booking or payment was made.'};
+
+// Drag to rotate, tap to choose
+const ray=new T.Raycaster();let down=null;
+const el=R.domElement;
+el.onpointerdown=e=>{down={x:e.clientX,y:e.clientY,px:e.clientX,py:e.clientY};el.setPointerCapture(e.pointerId)};
+el.onpointermove=e=>{if(!down)return;const k=mode==='seat'?1:.5;
+ yaw=Math.max(-1.4,Math.min(1.4,yaw+(e.clientX-down.px)*.004*k));
+ pitch=Math.max(-.5,Math.min(.6,pitch+(e.clientY-down.py)*.003*k));
+ down.px=e.clientX;down.py=e.clientY};
+el.onpointerup=e=>{if(!down)return;const moved=Math.hypot(e.clientX-down.x,e.clientY-down.y);down=null;if(moved>6||fly)return;
+ ray.setFromCamera({x:e.clientX/innerWidth*2-1,y:1-(e.clientY-el.getBoundingClientRect().top)/el.clientHeight*2},C);
+ const hit=ray.intersectObjects(seats.map(s=>s.g),true)[0];if(!hit)return;
+ const s=hit.object.userData.s;pick(s)};
+function size(){R.setSize(innerWidth,document.body.clientHeight);C.aspect=innerWidth/document.body.clientHeight;C.fov=C.aspect<1?78:50;C.updateProjectionMatrix()}
+addEventListener('resize',size);size();
+const up=V(0,1,0);
+R.setAnimationLoop(t=>{
+ if(fly){const k=Math.min(1,(performance.now()-fly.t)/fly.d),e=k<.5?4*k*k*k:1-Math.pow(-2*k+2,3)/2;
+  pos.lerpVectors(fly.p0,fly.p,e);pos.y+=Math.sin(Math.PI*e)*(calm?0:1.5);look.lerpVectors(fly.l0,fly.l,e);if(k===1)fly=null}
+ const o=pos.clone(),l=look.clone();
+ if(mode==='seat'){const d=l.clone().sub(o);d.applyAxisAngle(up,yaw);d.y+=pitch*d.length();l.copy(o).add(d)}
+ else{const d=o.clone().sub(l);d.applyAxisAngle(up,-yaw);d.y+=pitch*8;o.copy(l).add(d)}
+ C.position.copy(o);C.lookAt(l);C.userData.look=l;
+ walls.forEach(w=>w.visible=Math.abs(C.position.x)<8.6);
+ film(calm?0:t);R.render(S,C);
+});
+</script></body></html>
